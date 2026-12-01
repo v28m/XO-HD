@@ -5,53 +5,45 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
       - name: Setup Android SDK
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          SDK="/usr/local/lib/android/sdk"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
-      - name: Install Android packages
-        run: |
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMANAGER="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
+          if [ ! -f "$SDKMANAGER" ]; then
+            echo "sdkmanager not found: $SDKMANAGER"
+            find "$SDK" -name sdkmanager
             exit 1
           fi
 
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses || true
 
-          "$SDKMANAGER" \
+          "$SDKMANAGER" --sdk_root="$SDK" \
             "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;23.2.8568313" \
-            "cmake;3.10.2.4988404"
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "cmdline-tools;latest" \
+            "cmake;3.10.2.4988404" \
+            "ndk;23.2.8568313"
 
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$SDK/ndk/23.2.8568313" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$SDK/ndk/23.2.8568313" >> "$GITHUB_ENV"
-
-      - name: Install Godot 4.3
+      - name: Download Godot 4.3
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
@@ -59,24 +51,16 @@ jobs:
           sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
 
-      - name: Install Godot export templates
+      - name: Install Export Templates
         run: |
-          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          unzip -q Godot_v4.3-stable_export_templates.tpz -d /tmp/godot-templates
-          cp -r /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          unzip -q Godot_v4.3-stable_export_templates.tpz \
+            -d "$HOME/.local/share/godot/export_templates/4.3.stable"
+          ls -la "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-      - name: Configure Android export
+      - name: Configure Android
         run: |
-          mkdir -p "$HOME/.config/godot"
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
-
-          [resource]
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          EOF
-
           mkdir -p "$HOME/.android"
           keytool -genkeypair -v \
             -keystore "$HOME/.android/debug.keystore" \
@@ -88,20 +72,40 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Import Godot project
+          mkdir -p "$HOME/.config/godot"
+
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+          echo "Java:"
+          java -version
+
+          echo "Android SDK:"
+          ls -la "$ANDROID_HOME"
+
+          echo "NDK:"
+          ls -la "$ANDROID_HOME/ndk/23.2.8568313"
+
+      - name: Import Project
         run: |
-          godot --headless --editor --path . --import
-          godot --headless --path . --quit
+          godot --headless --editor --path . --quit
 
       - name: Export APK
         run: |
           mkdir -p build
-          godot --headless --path . --export-debug "Android" build/XO-HD-PRO.apk
-          test -s build/XO-HD-PRO.apk
+          godot --headless --verbose --path . \
+            --export-debug "Android" build/XO-HD-PRO.apk
+
+          test -f build/XO-HD-PRO.apk
+          ls -lh build/XO-HD-PRO.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: XO-HD-PRO-APK
           path: build/XO-HD-PRO.apk
-          if-no-files-found: error
